@@ -1,7 +1,7 @@
 // Each set is the text copied from Quizlet's printable PDF, pasted as-is.
 // To add a set: copy a whole { name, raw } block, paste it at the top, change both parts.
 const SETS = [
-{ name: "APHG Unit 4 - Political", raw: `
+{ tier: "quizlet", name: "APHG Unit 4 - Political", raw: `
 1. ANOCRACY a country that is not fully democratic or fully autocratic, but rather displays a mix of
 the two types
 2. AUTOCRACY a country that is run according to the interests of the ruler rather than the people

@@ -23,7 +23,29 @@ function parse(raw) {
 }
 
 // A set is either pasted Quizlet PDF text ("raw") or ready-made cards ([{ term, def }])
-const DECKS = SETS.map(s => ({ name: s.name, cards: s.cards || parse(s.raw) }));
+const RANK = { crossword: 3, quizlet: 2, amsco: 1 };
+const DECKS = SETS.map(s => ({ name: s.name, tier: RANK[s.tier] ? s.tier : "amsco", cards: s.cards || parse(s.raw) }));
+
+// ---------- Where each term comes from (one entry per term, no duplicates) ----------
+// A term in several decks counts once, under its highest source: crossword > quizlet > amsco.
+const LIKELY_SET = new Set(typeof LIKELY === "undefined" ? [] : LIKELY);
+const REG = {};
+DECKS.forEach(d => d.cards.forEach(c => {
+  const r = REG[c.term];
+  if (!r || RANK[d.tier] > RANK[r.tier]) REG[c.term] = { tier: d.tier, deck: d, card: c, likely: LIKELY_SET.has(c.term) };
+}));
+const MIDTERM = { name: "Midterm drill", pooled: true, cards: Object.values(REG).map(r => ({ ...r.card, _deck: r.deck })) };
+// How often a term shows up while drilling (multiplied by its pile: Any day 1x, Mix-ups 2x, Reminded 3x, Wtf 4x)
+const TIERW = { crossword: 4, quizlet: 2, amsco: 1 }, STARX = { quizlet: 1.25, amsco: 1.5 };
+function weightOf(term) {
+  const r = REG[term]; if (!r) return 1;
+  return TIERW[r.tier] * (r.likely && STARX[r.tier] || 1);
+}
+const TAGS = { crossword: "Crossword", quizlet: "Quizlet", amsco: "AMSCO" };
+function chip(term) {
+  const r = REG[term]; if (!r) return "";
+  return `<span class="chip ${r.tier}">${TAGS[r.tier]}</span>` + (r.likely && r.tier !== "crossword" ? `<span class="chip star">★ Likely on the test</span>` : "");
+}
 let deck = DECKS[0], mode = "cards", again = () => {}, timer;
 let queue = [], pos = 0, total = 0, cur = null, missed = new Map(), waiting = false;
 let chosen = [true, true, true, true], streak = 0, strikes = 0;
@@ -32,10 +54,10 @@ let chosen = [true, true, true, true], streak = 0, strikes = 0;
 const key = () => "vocab:" + deck.name;
 const blank = () => ({ pile: 3, tries: 0, misses: 0 });
 function load(d = deck) { try { return JSON.parse(localStorage.getItem("vocab:" + d.name)) || {}; } catch { return {}; } }
-function stat(term) { return load()[term] || blank(); }
-function update(term, fn) {
-  const p = load(); p[term] = p[term] || blank(); fn(p[term]);
-  try { localStorage.setItem(key(), JSON.stringify(p)); } catch {}
+function stat(term, d = deck) { return load(d)[term] || blank(); }
+function update(term, fn, d = deck) {
+  const p = load(d); p[term] = p[term] || blank(); fn(p[term]);
+  try { localStorage.setItem("vocab:" + d.name, JSON.stringify(p)); } catch {}
 }
 function best(n, d = deck) { // reads the best drill streak, and saves n if it beats it
   let b = 0;
@@ -116,6 +138,7 @@ function drawCard() {
   $("cardTerm").textContent = c.term;
   $("cardHint").textContent = hint(c.term, 0);
   $("cardTerm").hidden = $("cardHint").hidden = true;
+  $("cardTag").innerHTML = chip(c.term);
   $("cardCount").textContent = `Card ${pos + 1} of ${queue.length}`;
 }
 function flip() { $("cardTerm").hidden = !$("cardTerm").hidden; }
@@ -153,11 +176,12 @@ function startTest(m) {
   }
   show("test"); drawQ();
 }
-// Drilling odds: Wtf 4x, Reminded 3x, Mix-ups 2x, Any day 1x. Never the same word twice in a row.
+// Drilling odds = pile (1x to 4x) times source (see weightOf). Never the same word twice in a row.
 function drillPick() {
   const pool = deck.cards.filter(c => c !== cur || deck.cards.length < 2);
-  let r = Math.random() * pool.reduce((t, c) => t + stat(c.term).pile + 1, 0);
-  return pool.find(c => (r -= stat(c.term).pile + 1) < 0) || pool[0];
+  const w = pool.map(c => (stat(c.term, c._deck || deck).pile + 1) * weightOf(c.term));
+  let r = Math.random() * w.reduce((t, x) => t + x, 0);
+  return pool.find((c, k) => (r -= w[k]) < 0) || pool[0];
 }
 function drawCount() {
   $("qCount").textContent = mode === "drill"
@@ -170,6 +194,7 @@ function drawQ() {
   else { if (pos >= queue.length) return finishTest(); cur = queue[pos]; }
   $("qDef").textContent = cur.def;
   $("qHint").textContent = hint(cur.term, 1); $("qHint").hidden = true;
+  $("qTag").innerHTML = mode === "hard" ? "" : chip(cur.term);
   $("answer").value = ""; $("answer").readOnly = false; $("answer").focus();
   $("feedback").innerHTML = "";
   drawCount();
@@ -181,8 +206,8 @@ function check() {
   }
   const c = cur, ans = clean($("answer").value);
   if (!ans) return;
-  const right = ans === c.term;
-  update(c.term, s => { s.tries++; if (!right) { s.misses++; if (s.pile === 0) s.pile = 1; } });
+  const right = ans === c.term || (c.alt && ans === c.alt); // "alt" = another answer that also counts
+  update(c.term, s => { s.tries++; if (!right) { s.misses++; if (s.pile === 0) s.pile = 1; } }, c._deck || deck);
   if (!right && !missed.has(c.term)) missed.set(c.term, ans);
   if (mode === "hard") { pos++; return drawQ(); }
   if (mode === "practice" && !right) queue.push(c); // missed words come back at the end
@@ -241,7 +266,11 @@ const testFor = (d = deck) => (typeof TESTS === "undefined" ? [] : TESTS).find(t
 const reviewFor = (d = deck) => (typeof REVIEWS === "undefined" ? [] : REVIEWS).find(r => r.deck === d.name);
 let uq = [], ui = 0, uRight = 0, uWrong = [], uTimed = false, uDone = false;
 
-function navExtras() { $("t-unit").hidden = $("t-timed").hidden = !testFor(); } // only if this deck has a test
+function navExtras() { // the pooled Midterm drill only has the Drilling tab; unit tabs only if the deck has a test
+  document.querySelectorAll("#tabs button").forEach(b => b.hidden = !!deck.pooled && b.id !== "t-drill");
+  if (!deck.pooled) $("t-unit").hidden = $("t-timed").hidden = !testFor();
+}
+function startMidterm() { deck = MIDTERM; navExtras(); startTest("drill"); }
 function startUnit(timed) {
   const t = testFor(); if (!t) return startCards();
   mode = "unit"; again = () => startUnit(timed); stop();
@@ -303,7 +332,11 @@ function history() { try { return JSON.parse(localStorage.getItem("vocab-history
 const scoreText = x => x.total == null ? "Streak " + x.score : x.score + "/" + x.total;
 const pileBar = c => `<div class="pbar">${c.map((n, k) => n ? `<span style="flex:${n}; background:${PILE_COLORS[k]}"></span>` : "").join("")}</div>`;
 
-function startDash() { mode = "dash"; again = startDash; stop(); drawTiles(); drawSidebar(); show("dash"); }
+function startDash() {
+  mode = "dash"; again = startDash; stop(); drawTiles(); drawSidebar();
+  $("midInfo").textContent = `${MIDTERM.cards.length} terms from every deck, each one once. Crossword terms come up the most.`;
+  show("dash");
+}
 function drawTiles() {
   const f = $("search").value.trim().toLowerCase();
   const list = DECKS.map((d, n) => [d, n]).filter(([d]) => d.name.toLowerCase().includes(f));
@@ -316,7 +349,7 @@ function drawSidebar() {
   const h = history().slice(0, 8);
   $("recent").innerHTML = h.length ? h.map(x => `<li><b>${scoreText(x)}</b> ${esc(x.kind)}<br><span class="small">${esc(x.deck)}, ${day(x.date)}</span></li>`).join("")
     : `<li class="small">Take a test and your scores show up here.</li>`;
-  $("streaks").innerHTML = DECKS.map(d => `<li><b>${best(0, d)}</b> ${esc(d.name)}</li>`).join("");
+  $("streaks").innerHTML = [MIDTERM, ...DECKS].map(d => `<li><b>${best(0, d)}</b> ${esc(d.name)}</li>`).join("");
   $("wtfs").innerHTML = DECKS.map(d => `<li><b>${counts(d)[3]}</b> ${esc(d.name)}</li>`).join("");
 }
 
@@ -341,9 +374,56 @@ function drawTerms() {
     return `<li><i style="background:${PILE_COLORS[k]}" title="${SHORT[k]}"></i><b>${esc(c.term)}</b>${hide ? "" : " " + esc(c.def)}</li>`; }).join("");
 }
 
+// ---------- Onboarding (first visit, and the "How to use" button) ----------
+const odds = `<table><tr><th>Source</th><th>Odds</th><th>Pile</th><th>Odds</th></tr>
+<tr><td><span class="chip crossword">Crossword</span></td><td>4x</td><td>Any day</td><td>1x</td></tr>
+<tr><td><span class="chip quizlet">Quizlet</span> <span class="chip star">★</span></td><td>2.5x</td><td>Mix-ups</td><td>2x</td></tr>
+<tr><td><span class="chip quizlet">Quizlet</span></td><td>2x</td><td>Reminded</td><td>3x</td></tr>
+<tr><td><span class="chip amsco">AMSCO</span> <span class="chip star">★</span></td><td>1.5x</td><td>Wtf</td><td>4x</td></tr>
+<tr><td><span class="chip amsco">AMSCO</span></td><td>1x</td><td></td><td></td></tr></table>`;
+const SLIDES = [
+  `<h1 class="logo">Same Boat</h1><p class="sub">Study together. Stay afloat.</p>`,
+  `<h2>Find your deck</h2><p>The dashboard has a tile for every deck. Search for one, then click it to open its home page: every term at a glance (tick <b>Hide definitions</b> to quiz yourself) and a last-minute review if it has one.</p>
+   <p>The panel on the right keeps your recent scores, best streaks, and how many cards are stuck in the Wtf pile. Open <b>How to use</b> at the top right any time to see this again.</p>`,
+  `<h2>Flashcards and piles</h2><p>Click the card or press <b>Space</b> to flip it. Press <b>H</b> for a hint. Then sort it with <b>1, 2, 3, or 4</b>:</p>
+   <p>1 Any day of the week<br>2 I know it, but I mix it up or misspell it<br>3 You just reminded me this existed<br>4 Wtf is ts ...</p>
+   <p>Your piles make the site smarter: the flashcards show your worst piles first, and the <b>Study</b> buttons at the top let you practice just one pile.</p>`,
+  `<h2>The tests</h2><p><b>Practice test:</b> you see a definition and type the term (caps are automatic). Words you miss come back at the end.</p>
+   <p><b>Hard test:</b> every word, 15 minutes, no hints, no feedback until the end.</p>
+   <p><b>Drilling:</b> never ends until you get 3 strikes. Beat your best streak.</p>
+   <p><b>Unit test:</b> real-style multiple choice with an explanation after every question. The timed one gives a minute per question and explains everything at the end. <b>Problem words</b> lists what you miss most.</p>`,
+  `<h2>Midterm drill, and why some terms show up more</h2><p>On the dashboard, <b>Midterm drill</b> mixes every term from every deck, each one only once. Terms we think matter most come up more:</p>
+   <p><span class="chip crossword">Crossword</span> the teacher's crossword terms, guaranteed on the test<br><span class="chip quizlet">Quizlet</span> from the Quizlet sets<br><span class="chip amsco">AMSCO</span> from the textbook's key terms<br><span class="chip star">★</span> a Quizlet or AMSCO term we think is likely to show up</p>
+   ${odds}<p class="small">The two odds multiply. A crossword term in your Wtf pile shows up 16 times as often as an AMSCO term you know cold. No word repeats back to back.</p>`,
+  `<h2>Your progress</h2><p>Everything you do saves on this device in this browser. It follows you if you come back, but clearing your browser data erases it, and your phone and laptop keep separate progress.</p>
+   <p>Each deck's home page has a reset button if you want a fresh start. Now go get that A.</p>`
+];
+let si = 0;
+function openIntro() { si = 0; $("intro").hidden = false; drawIntro(); }
+function closeIntro() { $("intro").hidden = true; try { localStorage.setItem("sameboat-intro", "1"); } catch {} }
+function drawIntro() {
+  $("introBody").innerHTML = SLIDES[si];
+  $("introBack").hidden = si === 0;
+  $("introNext").textContent = si === 0 ? "Show me how" : si === SLIDES.length - 1 ? "Let's go" : "Next";
+  $("introDots").innerHTML = SLIDES.map((_, k) => `<i class="${k === si ? "on" : ""}"></i>`).join("");
+  $("intro").classList.toggle("splash", si === 0);
+}
+function introNext() { if (si === SLIDES.length - 1) return closeIntro(); si++; drawIntro(); }
+function introBack() { if (si > 0) { si--; drawIntro(); } }
+document.addEventListener("keydown", e => { // while the intro is open, the arrow keys drive it and nothing behind it reacts
+  if ($("intro").hidden) return;
+  e.stopPropagation();
+  if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); introNext(); }
+  else if (e.key === "ArrowLeft") introBack();
+  else if (e.key === "Escape") closeIntro();
+}, true);
+
 // ---------- Setup ----------
 $("search").oninput = drawTiles;
 $("hideDefs").onchange = drawTerms;
 $("answer").onkeydown = e => { if (e.key === "Enter") check(); };
 $("reset").onclick = () => { if (confirm(`Clear your progress for ${deck.name}?`)) { localStorage.removeItem(key()); localStorage.removeItem("vocab-best:" + deck.name); again(); } };
+$("bubbles").innerHTML = Array.from({ length: 14 }, (_, k) => { const z = 6 + (k * 7) % 16;
+  return `<i style="left:${(k * 37) % 100}%; width:${z}px; height:${z}px; animation-duration:${10 + (k * 3) % 9}s; animation-delay:${-((k * 5) % 11)}s"></i>`; }).join("");
 drawFilter(); startDash();
+try { if (!localStorage.getItem("sameboat-intro")) openIntro(); } catch { openIntro(); }
