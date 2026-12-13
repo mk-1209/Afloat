@@ -22,7 +22,8 @@ function parse(raw) {
             .map(c => ({ term: c.term.join(" "), def: c.def.join(" ") }));
 }
 
-const DECKS = SETS.map(s => ({ name: s.name, cards: parse(s.raw) }));
+// A set is either pasted Quizlet PDF text ("raw") or ready-made cards ([{ term, def }])
+const DECKS = SETS.map(s => ({ name: s.name, cards: s.cards || parse(s.raw) }));
 let deck = DECKS[0], mode = "cards", again = () => {}, timer;
 let queue = [], pos = 0, total = 0, cur = null, missed = new Map(), waiting = false;
 let chosen = [true, true, true, true], streak = 0, strikes = 0;
@@ -30,15 +31,15 @@ let chosen = [true, true, true, true], streak = 0, strikes = 0;
 // ---------- Saved progress (each browser, each set) ----------
 const key = () => "vocab:" + deck.name;
 const blank = () => ({ pile: 3, tries: 0, misses: 0 });
-function load() { try { return JSON.parse(localStorage.getItem(key())) || {}; } catch { return {}; } }
+function load(d = deck) { try { return JSON.parse(localStorage.getItem("vocab:" + d.name)) || {}; } catch { return {}; } }
 function stat(term) { return load()[term] || blank(); }
 function update(term, fn) {
   const p = load(); p[term] = p[term] || blank(); fn(p[term]);
   try { localStorage.setItem(key(), JSON.stringify(p)); } catch {}
 }
-function best(n) { // reads the best drill streak, and saves n if it beats it
+function best(n, d = deck) { // reads the best drill streak, and saves n if it beats it
   let b = 0;
-  try { b = Math.max(n || 0, +localStorage.getItem("vocab-best:" + deck.name) || 0); localStorage.setItem("vocab-best:" + deck.name, b); } catch {}
+  try { b = Math.max(n || 0, +localStorage.getItem("vocab-best:" + d.name) || 0); localStorage.setItem("vocab-best:" + d.name, b); } catch {}
   return b;
 }
 
@@ -46,6 +47,12 @@ function best(n) { // reads the best drill streak, and saves n if it beats it
 function show(id) {
   document.querySelectorAll("section").forEach(s => s.hidden = s.id !== id);
   $("filter").hidden = !(mode === "cards" || mode === "practice");
+  // top bar: highlight the tab you're on, hide tabs on the dashboard
+  const tab = { deck: "t-deck", cards: "t-cards", practice: "t-practice", hard: "t-hard", drill: "t-drill", problems: "t-problems",
+                unit: uTimed ? "t-timed" : "t-unit", unitDone: uTimed ? "t-timed" : "t-unit" }[mode];
+  $("tabs").hidden = mode === "dash";
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.id === tab));
+  $("crumb").innerHTML = mode === "dash" ? "Dashboard" : `<a href="#" onclick="startDash(); return false">Dashboard</a> › ${esc(deck.name)}`;
 }
 function stop() { clearInterval(timer); }
 const shuffle = a => a.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(p => p[1]);
@@ -230,14 +237,11 @@ function log(kind, score, total) {
 
 // ---------- Unit test (questions.js) and last-minute review (reviews.js) ----------
 const LETTERS = "ABCDE";
-const testFor = () => (typeof TESTS === "undefined" ? [] : TESTS).find(t => t.deck === deck.name);
-const reviewFor = () => (typeof REVIEWS === "undefined" ? [] : REVIEWS).find(r => r.deck === deck.name);
+const testFor = (d = deck) => (typeof TESTS === "undefined" ? [] : TESTS).find(t => t.deck === d.name);
+const reviewFor = (d = deck) => (typeof REVIEWS === "undefined" ? [] : REVIEWS).find(r => r.deck === d.name);
 let uq = [], ui = 0, uRight = 0, uWrong = [], uTimed = false, uDone = false;
 
-function navExtras() { // only show the test and review buttons if this deck has them
-  $("unitBtn").hidden = $("unitTimedBtn").hidden = !testFor();
-  $("revBtn").hidden = !reviewFor();
-}
+function navExtras() { $("t-unit").hidden = $("t-timed").hidden = !testFor(); } // only if this deck has a test
 function startUnit(timed) {
   const t = testFor(); if (!t) return startCards();
   mode = "unit"; again = () => startUnit(timed); stop();
@@ -284,14 +288,6 @@ function finishUnit() {
   results(uTimed ? "Timed unit test done" : "Unit test done", `${uRight} of ${uq.length} right.`,
     uWrong.map(([q, n]) => `<li><b>${esc(q.q)}</b><br><span class="small">You picked ${n < 0 ? "nothing" : LETTERS[n]}. Answer: ${LETTERS[q.a]}, ${esc(q.c[q.a])}</span><p class="why">${q.why}</p></li>`));
 }
-function showReview() {
-  const r = reviewFor(); if (!r) return startCards();
-  mode = "review"; again = showReview; stop();
-  $("revBody").innerHTML = r.html;
-  const words = $("revBody").textContent.split(/\s+/).length;
-  $("revTime").textContent = `About ${Math.max(1, Math.round(words / 200))} minute read`;
-  show("review"); window.scrollTo(0, 0);
-}
 // Keyboard for the unit test: A-E (or 1-5) answers, Enter goes to the next question
 document.addEventListener("keydown", e => {
   if (mode !== "unit" || $("unit").hidden || /INPUT|SELECT/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -300,9 +296,54 @@ document.addEventListener("keydown", e => {
   if (k.length === 1 && n >= 0 && n < uq[ui].c.length) answer(n);
 });
 
+// ---------- Dashboard: deck tiles, search, and the sidebar ----------
+const PILE_COLORS = ["var(--p0)", "var(--p1)", "var(--p2)", "var(--p3)"];
+function counts(d) { const p = load(d), c = [0, 0, 0, 0]; d.cards.forEach(x => c[(p[x.term] || blank()).pile]++); return c; }
+function history() { try { return JSON.parse(localStorage.getItem("vocab-history")) || []; } catch { return []; } }
+const scoreText = x => x.total == null ? "Streak " + x.score : x.score + "/" + x.total;
+const pileBar = c => `<div class="pbar">${c.map((n, k) => n ? `<span style="flex:${n}; background:${PILE_COLORS[k]}"></span>` : "").join("")}</div>`;
+
+function startDash() { mode = "dash"; again = startDash; stop(); drawTiles(); drawSidebar(); show("dash"); }
+function drawTiles() {
+  const f = $("search").value.trim().toLowerCase();
+  const list = DECKS.map((d, n) => [d, n]).filter(([d]) => d.name.toLowerCase().includes(f));
+  $("tiles").innerHTML = list.length ? list.map(([d, n]) => `<button class="tile" onclick="openDeck(${n})">
+      <b>${esc(d.name)}</b><span class="small">${d.cards.length} words${testFor(d) ? " + unit test" : ""}</span>${pileBar(counts(d))}</button>`).join("")
+    : `<p class="small">No decks match "${esc(f)}".</p>`;
+}
+function drawSidebar() {
+  const day = s => new Date(s).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const h = history().slice(0, 8);
+  $("recent").innerHTML = h.length ? h.map(x => `<li><b>${scoreText(x)}</b> ${esc(x.kind)}<br><span class="small">${esc(x.deck)}, ${day(x.date)}</span></li>`).join("")
+    : `<li class="small">Take a test and your scores show up here.</li>`;
+  $("streaks").innerHTML = DECKS.map(d => `<li><b>${best(0, d)}</b> ${esc(d.name)}</li>`).join("");
+  $("wtfs").innerHTML = DECKS.map(d => `<li><b>${counts(d)[3]}</b> ${esc(d.name)}</li>`).join("");
+}
+
+// ---------- Deck page: skim everything ----------
+function openDeck(n) { deck = DECKS[n]; navExtras(); deckPage(); }
+function deckPage() {
+  mode = "deck"; again = deckPage; stop();
+  const c = counts(deck), r = reviewFor(), last = history().find(x => x.deck === deck.name);
+  $("dTitle").textContent = deck.name;
+  $("dStats").textContent = `${deck.cards.length} words, best drilling streak ${best()}` + (last ? `, last score: ${scoreText(last)} on ${last.kind}` : "");
+  $("dBar").innerHTML = pileBar(c) + `<p class="small">${c.map((n, k) => `<i style="background:${PILE_COLORS[k]}"></i>${SHORT[k]}: ${n}`).join(" &nbsp; ")}</p>`;
+  $("dReview").hidden = !r;
+  if (r) {
+    $("revBody").innerHTML = r.html;
+    $("revTime").textContent = `(about ${Math.max(1, Math.round($("revBody").textContent.split(/\s+/).length / 200))} min)`;
+  }
+  drawTerms(); show("deckpage"); window.scrollTo(0, 0);
+}
+function drawTerms() {
+  const p = load(), hide = $("hideDefs").checked;
+  $("terms").innerHTML = deck.cards.map(c => { const k = (p[c.term] || blank()).pile;
+    return `<li><i style="background:${PILE_COLORS[k]}" title="${SHORT[k]}"></i><b>${esc(c.term)}</b>${hide ? "" : " " + esc(c.def)}</li>`; }).join("");
+}
+
 // ---------- Setup ----------
-$("set").innerHTML = DECKS.map((d, n) => `<option value="${n}">${d.name} (${d.cards.length} words)</option>`).join("");
-$("set").onchange = () => { deck = DECKS[$("set").value]; navExtras(); again(); };
+$("search").oninput = drawTiles;
+$("hideDefs").onchange = drawTerms;
 $("answer").onkeydown = e => { if (e.key === "Enter") check(); };
 $("reset").onclick = () => { if (confirm(`Clear your progress for ${deck.name}?`)) { localStorage.removeItem(key()); localStorage.removeItem("vocab-best:" + deck.name); again(); } };
-drawFilter(); navExtras(); startCards();
+drawFilter(); startDash();
