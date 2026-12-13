@@ -382,7 +382,7 @@ const odds = `<table><tr><th>Source</th><th>Odds</th><th>Pile</th><th>Odds</th><
 <tr><td><span class="chip amsco">AMSCO</span> <span class="chip star">★</span></td><td>1.5x</td><td>Wtf</td><td>4x</td></tr>
 <tr><td><span class="chip amsco">AMSCO</span></td><td>1x</td><td></td><td></td></tr></table>`;
 const SLIDES = [
-  `<h1 class="logo">Same Boat</h1><p class="sub">Study together. Stay afloat.</p>`,
+  `<h1 class="logo">Afloat</h1><p class="sub">Because that jerk keeps trying to drown us in unreasonable amounts of work.</p>`,
   `<h2>Find your deck</h2><p>The dashboard has a tile for every deck. Search for one, then click it to open its home page: every term at a glance (tick <b>Hide definitions</b> to quiz yourself) and a last-minute review if it has one.</p>
    <p>The panel on the right keeps your recent scores, best streaks, and how many cards are stuck in the Wtf pile. Open <b>How to use</b> at the top right any time to see this again.</p>`,
   `<h2>Flashcards and piles</h2><p>Click the card or press <b>Space</b> to flip it. Press <b>H</b> for a hint. Then sort it with <b>1, 2, 3, or 4</b>:</p>
