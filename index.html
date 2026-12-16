@@ -134,9 +134,22 @@ nav { background:rgba(6,25,43,.92); backdrop-filter:blur(6px); }
 .tagline { display:none; position:absolute; bottom:22px; left:0; right:0; margin:0; font:14px system-ui, sans-serif; color:var(--muted); letter-spacing:.04em; }
 #intro.splash .tagline { display:block; }
 @media (prefers-reduced-motion: reduce) { .logo, #bubbles i { animation:none; } }
+#errbar { position:fixed; left:0; right:0; bottom:0; z-index:50; padding:12px 16px; background:#7a1f1f; color:#fff; font:14px/1.4 system-ui, sans-serif; }
 </style>
 </head>
 <body>
+<div id="errbar" hidden></div>
+<script>
+// The site's name lives here. Change it in this one spot.
+window.SITE_NAME = "Afloat";
+// Must match APP_VERSION at the top of app.js. If they don't, the visitor's browser is holding an old copy of one of the files.
+window.HTML_VERSION = "2026-12-16a";
+window.addEventListener("error", function (e) {
+  var b = document.getElementById("errbar"); if (!b) return;
+  b.hidden = false;
+  b.textContent = "Something broke: " + e.message + " (" + (e.filename || "").split("/").pop() + ", line " + e.lineno + "). Try Ctrl+F5. If it's still broken, screenshot this bar.";
+});
+</script>
 <div id="intro" hidden>
   <div id="bubbles"></div>
   <div id="introBody"></div>
@@ -147,7 +160,7 @@ nav { background:rgba(6,25,43,.92); backdrop-filter:blur(6px); }
 
 <nav>
   <div class="top">
-    <button class="brand" onclick="startDash()">Afloat</button>
+    <button class="brand" id="brand" onclick="startDash()">Afloat</button>
     <span id="crumb" class="small"></span>
     <button class="help" onclick="openIntro()">How to use</button>
   </div>
@@ -234,17 +247,25 @@ nav { background:rgba(6,25,43,.92); backdrop-filter:blur(6px); }
 </section>
 </main>
 
-<script src="sets.js"></script>
-<script src="hints.js"></script>
-<script src="questions.js"></script>
-<script src="reviews.js"></script>
-<!-- Extra decks: add a file named deck-1.js, deck-2.js, ... and it loads automatically (a missing file is skipped) -->
-<script src="deck-1.js"></script>
-<script src="deck-2.js"></script>
-<script src="deck-3.js"></script>
-<script src="deck-4.js"></script>
-<script src="deck-5.js"></script>
-<script src="likely.js"></script>
-<script src="app.js"></script>
+<script src="sets.js?v=2026-12-16a"></script>
+<script src="hints.js?v=2026-12-16a"></script>
+<script src="questions.js?v=2026-12-16a"></script>
+<script src="reviews.js?v=2026-12-16a"></script>
+<!-- Extra files: anything named deck-1.js through deck-12.js loads automatically (decks, tests, reviews, hints). A missing file is just skipped. -->
+<script src="deck-1.js?v=2026-12-16a"></script>
+<script src="deck-2.js?v=2026-12-16a"></script>
+<script src="deck-3.js?v=2026-12-16a"></script>
+<script src="deck-4.js?v=2026-12-16a"></script>
+<script src="deck-5.js?v=2026-12-16a"></script>
+<script src="deck-6.js?v=2026-12-16a"></script>
+<script src="deck-7.js?v=2026-12-16a"></script>
+<script src="deck-8.js?v=2026-12-16a"></script>
+<script src="deck-9.js?v=2026-12-16a"></script>
+<script src="deck-10.js?v=2026-12-16a"></script>
+<script src="deck-11.js?v=2026-12-16a"></script>
+<script src="deck-12.js?v=2026-12-16a"></script>
+<script src="likely.js?v=2026-12-16a"></script>
+<script src="aliases.js?v=2026-12-16a"></script>
+<script src="app.js?v=2026-12-16a"></script>
 </body>
 </html>
